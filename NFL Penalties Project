@@ -1,0 +1,88 @@
+# 01_penalty_margins.R
+
+# Load packages -----------------------------------------------------------
+
+library(tidyverse)
+library(nflreadr)
+library(lubridate)
+
+# Parameters --------------------------------------------------------------
+
+# Choose seasons you want to study
+seasons <- 2010:2024  # change this as needed
+
+# Load play-by-play data --------------------------------------------------
+
+pbp <- load_pbp(seasons)
+
+# Keep only plays with a called penalty and a penalty team -----------------
+
+penalties <- pbp %>%
+  filter(!is.na(penalty),
+         penalty == 1,
+         !is.na(penalty_team))
+
+# Basic game + team info --------------------------------------------------
+
+# Long format: one row per (game, team)
+# - penalties_against: penalties called *on* that team
+# - penalties_for: penalties called on opponent (benefiting that team)
+# - penalty_margin = against - for
+# - home_away: "home" or "away"
+
+penalty_margins_game <- penalties %>%
+  # identify opponent team on each play
+  mutate(
+    # offense/defense teams are posteam/defteam in pbp
+    other_team = if_else(penalty_team == posteam, defteam, posteam)
+  ) %>%
+  # build a dataset of penalties against each team in each game
+  select(
+    game_id, season, week, season_type,
+    home_team, away_team,
+    penalty_team, other_team
+  ) %>%
+  # count penalties by (game, team)
+  pivot_longer(
+    cols = c(penalty_team, other_team),
+    names_to = "penalty_role",
+    values_to = "team"
+  ) %>%
+  mutate(
+    penalties_against = if_else(penalty_role == "penalty_team", 1L, 0L),
+    penalties_for     = if_else(penalty_role == "other_team", 1L, 0L)
+  ) %>%
+  group_by(
+    season, week, season_type, game_id,
+    home_team, away_team, team
+  ) %>%
+  summarise(
+    penalties_against = sum(penalties_against),
+    penalties_for     = sum(penalties_for),
+    .groups = "drop"
+  ) %>%
+  mutate(
+    penalty_margin = penalties_against - penalties_for,
+    home_away = case_when(
+      team == home_team ~ "home",
+      team == away_team ~ "away",
+      TRUE              ~ NA_character_
+    )
+  )
+
+# Save clean dataset for later use (e.g. Shiny app) -----------------------
+
+# You can write this to a csv or RDS for the app to load
+
+write_csv(penalty_margins_game, "data/penalty_margins_game.csv")
+# or:
+# saveRDS(penalty_margins_game, "data/penalty_margins_game.rds")
+
+# Quick sanity check ------------------------------------------------------
+
+penalty_margins_game %>%
+  group_by(season_type, home_away) %>%
+  summarise(
+    mean_margin = mean(penalty_margin, na.rm = TRUE),
+    .groups = "drop"
+  )
